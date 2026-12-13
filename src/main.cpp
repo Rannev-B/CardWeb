@@ -10,7 +10,7 @@
 #include <cstring>
 #include <cstdlib>
 
-static const char *APP_VERSION = "0.3.2";
+static const char *APP_VERSION = "0.3.3";
 static const uint8_t NO_LINK = 255;
 static const int PAGE_WIDTH_CHARS = 38;
 static const int MAX_PAGE_LINES = 400;
@@ -733,13 +733,6 @@ static bool loadUrl(String url, bool remember = true) {
         return false;
     }
 
-    // Do not trust Content-Type to decide how the body is parsed.
-    // Some servers return HTML as text/plain or octet-stream, and some
-    // return an incorrect HTML content type for non-HTML payloads.
-    // Always inspect the actual response prefix before choosing the parser.
-    String contentType = lowerCopy(http.header("Content-Type"));
-    (void)contentType;
-
     StreamHtmlParser parser(url);
     WiFiClient *stream = http.getStreamPtr();
     int contentLength = http.getSize();
@@ -748,14 +741,10 @@ static bool loadUrl(String url, bool remember = true) {
     unsigned long lastDataAt = startedAt;
     bool transferCutoff = false;
 
-    // Some lightweight endpoints incorrectly label HTML as text/plain or
-    // application/octet-stream. Inspect a short prefix before choosing mode.
-    // The prefix is tiny and is immediately passed to the streaming parser.
-    char sniff[96];
-    size_t sniffLength = 0;
-    bool modeDecided = false;
-    bool decidedHtml = false;
-
+    // CardWeb is an HTML browser: always pass response bytes through the
+    // HTML tokenizer. Plain text is also emitted as text by feedHtml(), while
+    // this guarantees that <!DOCTYPE>, tags, comments and entities are never
+    // displayed as source just because a server adds a prefix or odd headers.
     while (downloaded < MAX_DOWNLOAD_BYTES &&
            millis() - startedAt < 50000UL) {
         while (stream->available()) {
@@ -764,45 +753,7 @@ static bool loadUrl(String url, bool remember = true) {
 
             ++downloaded;
             lastDataAt = millis();
-            char ch = (char)value;
-
-            if (!modeDecided) {
-                if (sniffLength < sizeof(sniff)) sniff[sniffLength++] = ch;
-
-                // Ignore leading whitespace and an optional UTF-8 BOM.
-                // In particular, do not classify a document as plain text
-                // just because it starts with one or more blank lines.
-                size_t p = 0;
-                bool partialBom = sniffLength > 0 &&
-                                  (uint8_t)sniff[0] == 0xEF &&
-                                  sniffLength < 3;
-                if (!partialBom) {
-                    if (sniffLength >= 3 &&
-                        (uint8_t)sniff[0] == 0xEF &&
-                        (uint8_t)sniff[1] == 0xBB &&
-                        (uint8_t)sniff[2] == 0xBF) {
-                        p = 3;
-                    }
-                    while (p < sniffLength &&
-                           (sniff[p] == ' ' || sniff[p] == '\t' ||
-                            sniff[p] == '\r' || sniff[p] == '\n')) ++p;
-                }
-
-                bool haveSignificantByte = !partialBom && p < sniffLength;
-                if (haveSignificantByte || sniffLength >= sizeof(sniff)) {
-                    decidedHtml = haveSignificantByte && sniff[p] == '<';
-                    modeDecided = true;
-
-                    for (size_t n = 0; n < sniffLength; ++n) {
-                        if (decidedHtml) parser.feedHtml(sniff[n]);
-                        else parser.feedPlain(sniff[n]);
-                    }
-                    sniffLength = 0;
-                }
-            } else {
-                if (decidedHtml) parser.feedHtml(ch);
-                else parser.feedPlain(ch);
-            }
+            parser.feedHtml((char)value);
 
             if (downloaded >= MAX_DOWNLOAD_BYTES) {
                 transferCutoff = true;
@@ -816,18 +767,6 @@ static bool loadUrl(String url, bool remember = true) {
 
         M5Cardputer.update();
         delay(1);
-    }
-
-    // If the server sent only a short response, flush the sniff buffer now.
-    if (!modeDecided) {
-        size_t p = 0;
-        while (p < sniffLength && (sniff[p] == ' ' || sniff[p] == '\\t' ||
-               sniff[p] == '\\r' || sniff[p] == '\\n')) ++p;
-        decidedHtml = p < sniffLength && sniff[p] == '<';
-        for (size_t n = 0; n < sniffLength; ++n) {
-            if (decidedHtml) parser.feedHtml(sniff[n]);
-            else parser.feedPlain(sniff[n]);
-        }
     }
 
     if (contentLength > 0 && downloaded < (size_t)contentLength) {
