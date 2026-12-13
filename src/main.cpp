@@ -740,7 +740,7 @@ static bool otaAuthorized() {
 static void startOtaServer() {
     if (otaServerStarted) return;
 
-    uint32_t code = esp_random() % 900000UL + 100000UL;
+    uint32_t code = esp_random() % 90000000UL + 10000000UL;
     otaPin = String(code);
 
     updateServer.on("/", HTTP_GET, []() {
