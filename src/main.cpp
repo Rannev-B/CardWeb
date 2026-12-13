@@ -283,7 +283,14 @@ static bool isBlockTag(const String &name) {
            name == "h3" || name == "h4" || name == "h5" ||
            name == "h6" || name == "tr" || name == "section" ||
            name == "article" || name == "blockquote" ||
-           name == "hr" || name == "pre";
+           name == "hr" || name == "pre" || name == "main" ||
+           name == "section" || name == "ul" || name == "ol" ||
+           name == "dl" || name == "dt" || name == "dd" ||
+           name == "figure" || name == "figcaption" ||
+           name == "item" || name == "entry" || name == "channel" ||
+           name == "title" || name == "description" ||
+           name == "summary" || name == "pubdate" ||
+           name == "updated" || name == "author";
 }
 
 class StreamHtmlParser {
@@ -574,6 +581,19 @@ private:
             name == "footer" || name == "aside" || name == "form") {
             if (!closing) skipElement = name;
             return;
+        }
+
+        if (name == "link" && !closing && (int)pageLinks.size() < MAX_PAGE_LINKS) {
+            String atomHref = extractAttribute(tag, "href");
+            atomHref = resolveHref(baseUrl, atomHref);
+            if (atomHref.length() > 0) {
+                PageLink link;
+                link.url = atomHref;
+                link.line = pageLines.empty() ? 0 : (int)pageLines.size() - 1;
+                link.column = pageLines.empty() ? 0 : pageLines.back().text.length();
+                pageLinks.push_back(link);
+                activeLink = (int)pageLinks.size() - 1;
+            }
         }
 
         if (name == "a") {
