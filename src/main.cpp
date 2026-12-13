@@ -82,6 +82,8 @@ unsigned long wifiStartedAt = 0;
 unsigned long lastMouseUpdate = 0;
 unsigned long lastScreenDraw = 0;
 
+static void drawBrowser();
+
 static void addPageLine() {
     if ((int)pageLines.size() >= MAX_PAGE_LINES) {
         pageTruncated = true;
@@ -1055,7 +1057,7 @@ void setup() {
 
     Serial.begin(115200);
     Serial.println();
-    Serial.println("CardWeb " APP_VERSION " starting");
+    Serial.println(String("CardWeb ") + APP_VERSION + " starting");
 
     preferences.begin("cardweb", false);
     savedSsid = preferences.getString("ssid", "");
