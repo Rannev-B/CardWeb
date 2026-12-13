@@ -10,7 +10,7 @@
 #include <cstring>
 #include <cstdlib>
 
-static const char *APP_VERSION = "0.3.1";
+static const char *APP_VERSION = "0.3.2";
 static const uint8_t NO_LINK = 255;
 static const int PAGE_WIDTH_CHARS = 38;
 static const int MAX_PAGE_LINES = 400;
@@ -733,11 +733,12 @@ static bool loadUrl(String url, bool remember = true) {
         return false;
     }
 
+    // Do not trust Content-Type to decide how the body is parsed.
+    // Some servers return HTML as text/plain or octet-stream, and some
+    // return an incorrect HTML content type for non-HTML payloads.
+    // Always inspect the actual response prefix before choosing the parser.
     String contentType = lowerCopy(http.header("Content-Type"));
-    bool htmlMode = contentType.indexOf("html") >= 0 ||
-                    contentType.indexOf("xml") >= 0 ||
-                    contentType.indexOf("rss") >= 0 ||
-                    contentType.length() == 0;
+    (void)contentType;
 
     StreamHtmlParser parser(url);
     WiFiClient *stream = http.getStreamPtr();
@@ -752,8 +753,8 @@ static bool loadUrl(String url, bool remember = true) {
     // The prefix is tiny and is immediately passed to the streaming parser.
     char sniff[96];
     size_t sniffLength = 0;
-    bool modeDecided = htmlMode;
-    bool decidedHtml = htmlMode;
+    bool modeDecided = false;
+    bool decidedHtml = false;
 
     while (downloaded < MAX_DOWNLOAD_BYTES &&
            millis() - startedAt < 50000UL) {
