@@ -1,0 +1,63 @@
+name: Build CardWeb firmware
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO and esptool
+        run: |
+          python -m pip install --upgrade platformio
+          python -m pip install "esptool==4.8.1"
+
+      - name: Build firmware
+        run: pio run -e m5stack-cardputer
+
+      - name: Create merged flash image
+        shell: bash
+        run: |
+          BUILD_DIR=".pio/build/m5stack-cardputer"
+          BOOTLOADER="$BUILD_DIR/bootloader.bin"
+          PARTITIONS="$BUILD_DIR/partitions.bin"
+          FIRMWARE="$BUILD_DIR/firmware.bin"
+          BOOT_APP0="$(find ~/.platformio/packages -name boot_app0.bin -print -quit)"
+
+          test -f "$BOOTLOADER"
+          test -f "$PARTITIONS"
+          test -f "$FIRMWARE"
+          test -n "$BOOT_APP0"
+
+          esptool --chip esp32s3 merge-bin \
+            -o CardWeb-merged.bin \
+            --flash-mode dio \
+            --flash-size 8MB \
+            0x0 "$BOOTLOADER" \
+            0x8000 "$PARTITIONS" \
+            0xe000 "$BOOT_APP0" \
+            0x10000 "$FIRMWARE"
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: CardWeb-firmware
+          path: |
+            CardWeb-merged.bin
+            .pio/build/m5stack-cardputer/firmware.bin
+            .pio/build/m5stack-cardputer/bootloader.bin
+            .pio/build/m5stack-cardputer/partitions.bin
+          if-no-files-found: error
+          retention-days: 30
