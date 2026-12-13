@@ -22,14 +22,16 @@ This is still a mini text browser, not a full desktop browser. JavaScript, CSS l
 |---|---|
 | Fn + 1 | Enter URL |
 | Fn + 2 | Wi-Fi settings |
-| Fn + arrow keys (; , . /) | Move the on-screen text cursor |
+| ; | Move cursor up |
+| , | Move cursor left |
+| . | Move cursor down |
+| / | Move cursor right |
 | Enter or Space | Open link at cursor |
 | Tab | Jump to next link |
 | Fn + 5 | Back |
 | Fn + 6 | Forward |
-| Fn + grave accent | Back if no link is selected |
 
-The cursor is a small yellow outline. It is moved only by the keyboard; the IMU is not used. Cursor movement redraws only the affected text row instead of repainting the full screen.
+The punctuation keys are used directly as arrows in browser mode; do not hold Fn. The cursor is a small yellow outline. It is moved only by the keyboard; the IMU is not used. Cursor movement redraws only the affected text row.
 
 On first boot, enter the Wi-Fi SSID, press Tab, enter the password, then press Enter. Use a 2.4 GHz Wi-Fi network.
 
