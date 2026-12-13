@@ -629,6 +629,11 @@ private:
                 appendPageText("* ", activeLink);
             } else {
                 appendPageNewline();
+                if (!closing) {
+                    if (name == "h1") appendPageText("# ", activeLink);
+                    else if (name == "h2") appendPageText("## ", activeLink);
+                    else if (name == "h3") appendPageText("> ", activeLink);
+                }
             }
             lastWasSpace = true;
         }
@@ -762,17 +767,29 @@ static bool loadUrl(String url, bool remember = true) {
 
             if (!modeDecided) {
                 if (sniffLength < sizeof(sniff)) sniff[sniffLength++] = ch;
-                if (ch == '<' || sniffLength >= sizeof(sniff) ||
-                    ch == '\\n' || ch == '\\r') {
-                    size_t p = 0;
-                    while (p < sniffLength &&
-                           (sniff[p] == ' ' || sniff[p] == '\\t' ||
-                            sniff[p] == '\\r' || sniff[p] == '\\n' ||
-                            (uint8_t)sniff[p] == 0xEF ||
-                            (uint8_t)sniff[p] == 0xBB ||
-                            (uint8_t)sniff[p] == 0xBF)) ++p;
 
-                    decidedHtml = p < sniffLength && sniff[p] == '<';
+                // Ignore leading whitespace and an optional UTF-8 BOM.
+                // In particular, do not classify a document as plain text
+                // just because it starts with one or more blank lines.
+                size_t p = 0;
+                bool partialBom = sniffLength > 0 &&
+                                  (uint8_t)sniff[0] == 0xEF &&
+                                  sniffLength < 3;
+                if (!partialBom) {
+                    if (sniffLength >= 3 &&
+                        (uint8_t)sniff[0] == 0xEF &&
+                        (uint8_t)sniff[1] == 0xBB &&
+                        (uint8_t)sniff[2] == 0xBF) {
+                        p = 3;
+                    }
+                    while (p < sniffLength &&
+                           (sniff[p] == ' ' || sniff[p] == '\t' ||
+                            sniff[p] == '\r' || sniff[p] == '\n')) ++p;
+                }
+
+                bool haveSignificantByte = !partialBom && p < sniffLength;
+                if (haveSignificantByte || sniffLength >= sizeof(sniff)) {
+                    decidedHtml = haveSignificantByte && sniff[p] == '<';
                     modeDecided = true;
 
                     for (size_t n = 0; n < sniffLength; ++n) {
@@ -894,13 +911,13 @@ static void drawContentRow(int row) {
     if (row < 0 || row >= VISIBLE_LINES) return;
 
     int y = CONTENT_Y + row * LINE_HEIGHT;
-    M5Cardputer.Display.fillRect(0, y - 3, M5Cardputer.Display.width(),
-                                 LINE_HEIGHT + 5, TFT_BLACK);
+    M5Cardputer.Display.fillRect(0, y - 1, M5Cardputer.Display.width(),
+                                 LINE_HEIGHT, TFT_BLACK);
     drawPageLine(scrollOffset + row, y);
 
     if (row == pointerRow) {
         int x = 5 + pointerCol * 6;
-        M5Cardputer.Display.drawRect(x, y - 2, 7, 10, TFT_YELLOW);
+        M5Cardputer.Display.drawRect(x - 1, y - 1, 8, 10, TFT_YELLOW);
     }
 }
 
