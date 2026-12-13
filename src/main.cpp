@@ -484,11 +484,11 @@ private:
         // Transliterate Cyrillic to readable ASCII because the default
         // Cardputer bitmap font does not cover the full Unicode range.
         static const char *upperRu[32] = {
-            "A","B","V","G","D","E","Yo","Zh","Z","I","Y","K","L","M","N","O",
+            "A","B","V","G","D","E","Zh","Z","I","Y","K","L","M","N","O",
             "P","R","S","T","U","F","Kh","Ts","Ch","Sh","Shch","'","Y","'","E","Yu","Ya"
         };
         static const char *lowerRu[32] = {
-            "a","b","v","g","d","e","yo","zh","z","i","y","k","l","m","n","o",
+            "a","b","v","g","d","e","zh","z","i","y","k","l","m","n","o",
             "p","r","s","t","u","f","kh","ts","ch","sh","shch","'","y","'","e","yu","ya"
         };
 
