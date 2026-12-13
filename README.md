@@ -1,18 +1,20 @@
-# CardWeb 0.2.0
+# CardWeb 0.3.0
 
-A lightweight experimental text browser for M5Stack Cardputer-Adv.
+A lightweight streaming text browser for M5Stack Cardputer-Adv.
 
-## Included in this build
+## Features
 
-- Wi-Fi setup from the built-in keyboard; credentials are saved in device NVS.
-- HTTP and HTTPS GET with redirects.
-- Basic HTML-to-text rendering, paragraphs, headings, lists, links and image alt text.
-- Link selection with Tab and activation with Enter.
-- Virtual pointer moved by tilting the Cardputer-Adv (built-in IMU).
-- Page scrolling and browser history.
-- Password-protected local firmware updater (OTA).
+- Wi-Fi setup and saved credentials (NVS).
+- HTTP/HTTPS GET requests with redirects.
+- Streaming HTML parsing: raw page source is not stored as one large String.
+- Strips script, style, SVG, navigation chrome and other non-text sections while reading.
+- Basic text rendering for headings, paragraphs, lists, links and image alt text.
+- Relative link resolution and a bounded on-screen text buffer.
+- Cyrillic UTF-8 is transliterated to ASCII so Russian-language text remains readable with the built-in font.
+- Keyboard-controlled pointer, page scroll, Tab link selection and browser history.
+- Local password-protected OTA firmware updater.
 
-This is not a full desktop browser. JavaScript, CSS layout, forms, video and actual image rendering are not implemented. Pages are shortened to fit device memory. The built-in font is ASCII-focused, so some non-English page characters can appear as question marks.
+This is still a mini text browser, not a full desktop browser. JavaScript, CSS layout, login/forms, video, and actual image rendering are not implemented. Some sites may block lightweight clients or require scripts/cookies. The built-in display is 240x135, so text is shown in a narrow layout. A maximum of 1 MiB is read per response and up to 400 rendered lines are retained.
 
 ## Controls
 
@@ -20,40 +22,46 @@ This is not a full desktop browser. JavaScript, CSS layout, forms, video and act
 |---|---|
 | Fn + 1 | Enter URL |
 | Fn + 2 | Wi-Fi settings |
-| Fn + 3 | Toggle virtual mouse |
-| Fn + 4 | Recenter virtual mouse |
-| Tilt device | Move pointer |
-| Tab | Select next link |
-| Enter | Open selected link |
-| Space | Click link under pointer |
-| Fn + ; | Scroll up |
-| Fn + . | Scroll down |
-| Fn + , | Back |
-| Fn + / | Forward |
-| Fn + ` | Back |
+| Fn + arrow keys (; , . /) | Move the on-screen text cursor |
+| Enter or Space | Open link at cursor |
+| Tab | Jump to next link |
+| Fn + 5 | Back |
+| Fn + 6 | Forward |
+| Fn + grave accent | Back if no link is selected |
 
-On Wi-Fi setup, enter the SSID, press Tab, enter the password, then press Enter. Use a 2.4 GHz Wi-Fi network.
+The cursor is a small yellow outline. It is moved only by the keyboard; the IMU is not used. Cursor movement redraws only the affected text row instead of repainting the full screen.
+
+On first boot, enter the Wi-Fi SSID, press Tab, enter the password, then press Enter. Use a 2.4 GHz Wi-Fi network.
+
+## Suggested addresses
+
+- Wikipedia: https://en.m.wikipedia.org/wiki/Main_Page or https://ru.m.wikipedia.org/wiki/Заглавная_страница.
+- Reddit: https://old.reddit.com/r/technology/ or a subreddit RSS URL ending in .rss.
+
+The browser automatically changes a normal wikipedia.org host to its mobile subdomain and normal reddit.com links to old.reddit.com. Actual availability depends on the site's response and anti-bot rules.
+
+The regular X/Twitter website depends heavily on JavaScript and is not expected to render as a usable timeline here. A server-rendered mirror or RSS feed may work if it responds without a bot challenge, but public mirrors change availability frequently.
 
 ## Firmware updates over Wi-Fi
 
-After Wi-Fi connects, the home page shows the device's local IP address and the top bar shows a temporary eight-digit update PIN.
+After Wi-Fi connects, the home page shows the device's local IP address and the top bar shows an eight-digit temporary update PIN.
 
 1. Connect your computer/phone to the same local Wi-Fi network.
-2. Open `http://DEVICE_IP/update` in a browser.
-3. At the login prompt, username is `cardweb`; password is the eight-digit PIN on the Cardputer.
-4. Choose `firmware.bin` from the `CardWeb-firmware` Actions artifact and upload it.
+2. Open http://DEVICE_IP/update.
+3. At the login prompt, username is cardweb; password is the eight-digit PIN shown on the Cardputer.
+4. Choose firmware.bin from the CardWeb-firmware GitHub Actions artifact and upload it.
 5. Keep the device powered and connected until it restarts.
 
-Use `firmware.bin` for OTA updates. Use `CardWeb-merged.bin` at offset `0x0` for first installation or full recovery. The custom partition table contains two application slots for OTA; this version must first be installed by USB using the merged image.
+Use firmware.bin for OTA updates. Use CardWeb-merged.bin at offset 0x0 for first installation or full recovery. CardWeb 0.3.0 uses the custom dual-slot partition table, so the first installation of this version must be done through USB.
 
 ## Build
 
-Each push triggers GitHub Actions. Open Actions and download the `CardWeb-firmware` artifact.
+Each push triggers GitHub Actions. Open the Actions tab and download the CardWeb-firmware artifact.
 
-## Security and limitations
+## Security
 
 HTTPS traffic is encrypted but server certificates are not yet validated in this prototype. Do not enter passwords, payment information or other sensitive data into websites through CardWeb. Use ordinary browsing experiments on trusted networks only.
 
-The updater is intended for a private local network. The eight-digit PIN changes after each reboot. Do not expose the device's update server to the public internet.
+The OTA updater is intended for a private local network. The eight-digit PIN changes after each reboot. Do not expose the device's update server to the public internet.
 
 Hardware reference: https://docs.m5stack.com/en/core/Cardputer-Adv
