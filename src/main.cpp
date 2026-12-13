@@ -9,14 +9,13 @@
 #include <vector>
 #include <cstring>
 #include <cstdlib>
-#include <cmath>
 
-static const char *APP_VERSION = "0.2.0";
+static const char *APP_VERSION = "0.3.0";
 static const uint8_t NO_LINK = 255;
 static const int PAGE_WIDTH_CHARS = 38;
-static const int MAX_PAGE_LINES = 180;
+static const int MAX_PAGE_LINES = 400;
 static const int MAX_PAGE_LINKS = 48;
-static const size_t MAX_RESPONSE_BYTES = 22000;
+static const size_t MAX_DOWNLOAD_BYTES = 384 * 1024;
 static const int CONTENT_Y = 38;
 static const int LINE_HEIGHT = 10;
 static const int VISIBLE_LINES = 7;
@@ -34,6 +33,7 @@ struct PageLine {
     uint8_t linkAt[40];
 
     PageLine() {
+        text.reserve(PAGE_WIDTH_CHARS);
         memset(linkAt, NO_LINK, sizeof(linkAt));
     }
 };
@@ -66,21 +66,15 @@ int historyIndex = -1;
 
 int scrollOffset = 0;
 int selectedLink = -1;
-bool mouseEnabled = true;
 bool otaServerStarted = false;
 bool otaUploadSucceeded = false;
 bool otaUploadFailed = false;
 bool pageTruncated = false;
-bool firstImuSample = true;
 
-float mouseX = 120.0f;
-float mouseY = 75.0f;
-float imuBaseX = 0.0f;
-float imuBaseY = 0.0f;
+int pointerCol = 0;
+int pointerRow = 0;
 
 unsigned long wifiStartedAt = 0;
-unsigned long lastMouseUpdate = 0;
-unsigned long lastScreenDraw = 0;
 
 static void drawBrowser();
 
@@ -165,7 +159,32 @@ static String normalizedUrl(String value) {
     String lower = lowerCopy(value);
     if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
         value = "https://" + value;
+        lower = lowerCopy(value);
     }
+
+    // Wikipedia's mobile host usually serves a less elaborate article view.
+    int schemeEnd = value.indexOf("://");
+    int hostStart = schemeEnd >= 0 ? schemeEnd + 3 : 0;
+    int hostEnd = value.indexOf('/', hostStart);
+    if (hostEnd < 0) hostEnd = value.length();
+    String host = lower.substring(hostStart, hostEnd);
+
+    if (host.endsWith(".wikipedia.org") && !host.startsWith("m.")) {
+        String language = host.substring(0, host.length() - String(".wikipedia.org").length());
+        value = value.substring(0, hostStart) + language + ".m.wikipedia.org" +
+                value.substring(hostEnd);
+        lower = lowerCopy(value);
+        hostEnd = value.indexOf('/', hostStart);
+        if (hostEnd < 0) hostEnd = value.length();
+        host = lower.substring(hostStart, hostEnd);
+    }
+
+    // The old Reddit frontend remains server-rendered, unlike the modern JS app.
+    if (host == "reddit.com" || host == "www.reddit.com" || host == "new.reddit.com") {
+        value = value.substring(0, hostStart) + "old.reddit.com" +
+                value.substring(hostEnd);
+    }
+
     return value;
 }
 
@@ -267,133 +286,338 @@ static bool isBlockTag(const String &name) {
            name == "hr" || name == "pre";
 }
 
-static void parseHtml(const String &html, const String &baseUrl) {
-    clearPage();
+class StreamHtmlParser {
+public:
+    explicit StreamHtmlParser(const String &base) : baseUrl(base) {}
 
-    bool skipScript = false;
-    bool skipStyle = false;
-    bool skipHead = false;
-    int activeLink = -1;
-    bool lastWasSpace = false;
+    void feedHtml(char c) {
+        if (pageTruncated) return;
 
-    for (size_t i = 0; i < html.length() && !pageTruncated; ) {
-        char c = html[i];
-
-        if (c == '<') {
-            int end = html.indexOf('>', i + 1);
-            if (end < 0) {
-                appendPageChar('<', activeLink);
-                ++i;
-                continue;
-            }
-
-            String tag = html.substring(i + 1, end);
-            String trimmed = tag;
-            trimmed.trim();
-            String lower = lowerCopy(trimmed);
-            bool closing = lower.startsWith("/");
-            String name = lower;
-            if (closing) name.remove(0, 1);
-
-            int split = name.indexOf(' ');
-            if (split >= 0) name.remove(split);
-            if (name.endsWith("/")) name.remove(name.length() - 1);
-
-            if (name == "head") {
-                skipHead = !closing;
-                i = end + 1;
-                continue;
-            }
-            if (name == "script") {
-                skipScript = !closing;
-                i = end + 1;
-                continue;
-            }
-            if (name == "style") {
-                skipStyle = !closing;
-                i = end + 1;
-                continue;
-            }
-            if (skipScript || skipStyle || skipHead) {
-                i = end + 1;
-                continue;
-            }
-
-            if (name == "a") {
-                if (closing) {
-                    activeLink = -1;
-                } else if ((int)pageLinks.size() < MAX_PAGE_LINKS) {
-                    String href = resolveHref(baseUrl, extractAttribute(tag, "href"));
-                    if (href.length() > 0) {
-                        PageLink link;
-                        link.url = href;
-                        link.line = pageLines.empty() ? 0 : (int)pageLines.size() - 1;
-                        link.column = pageLines.empty() ? 0 : pageLines.back().text.length();
-                        pageLinks.push_back(link);
-                        activeLink = (int)pageLinks.size() - 1;
-                    }
-                }
-            }
-
-            if (!closing && name == "img") {
-                String alt = extractAttribute(tag, "alt");
-                appendPageText(alt.length() ? "[" + alt + "]" : "[image]", activeLink);
-            }
-
-            if (isBlockTag(name)) {
-                if (name == "li" && !closing) {
-                    appendPageNewline();
-                    appendPageText("* ", activeLink);
+        if (inTag) {
+            if (inComment) {
+                if (c == '-') {
+                    if (commentDashes < 2) ++commentDashes;
+                } else if (c == '>' && commentDashes >= 2) {
+                    inComment = false;
+                    inTag = false;
+                    tagBuffer = "";
+                    commentDashes = 0;
                 } else {
-                    appendPageNewline();
+                    commentDashes = 0;
                 }
+                return;
             }
 
-            i = end + 1;
-            lastWasSpace = false;
-            continue;
+            if (tagBuffer.length() < 260) tagBuffer += c;
+            else tagOverflow = true;
+
+            if (!inComment && tagBuffer == "!--") {
+                inComment = true;
+                commentDashes = 0;
+                return;
+            }
+
+            if (quoteChar != 0) {
+                if (c == quoteChar) quoteChar = 0;
+                return;
+            }
+
+            if (c == '"' || c == '\'') {
+                quoteChar = c;
+                return;
+            }
+
+            if (c == '>') {
+                if (!tagOverflow) processTag(tagBuffer);
+                tagBuffer = "";
+                inTag = false;
+                quoteChar = 0;
+                tagOverflow = false;
+            }
+            return;
         }
 
-        if (skipScript || skipStyle || skipHead) {
-            ++i;
-            continue;
+        if (inEntity) {
+            if (c == ';') {
+                emitCodePoint(decodeEntity(entityBuffer));
+                entityBuffer = "";
+                inEntity = false;
+                return;
+            }
+            if (isEntityChar(c) && entityBuffer.length() < 16) {
+                entityBuffer += c;
+                return;
+            }
+
+            emitCodePoint('&');
+            for (size_t i = 0; i < entityBuffer.length(); ++i) {
+                emitCodePoint((uint8_t)entityBuffer[i]);
+            }
+            entityBuffer = "";
+            inEntity = false;
+            feedHtml(c);
+            return;
+        }
+
+        if (skipElement.length() > 0) {
+            if (c == '<') {
+                inTag = true;
+                tagBuffer = "";
+            }
+            return;
+        }
+
+        if (c == '<') {
+            inTag = true;
+            tagBuffer = "";
+            tagOverflow = false;
+            quoteChar = 0;
+            return;
         }
 
         if (c == '&') {
-            int semi = html.indexOf(';', i + 1);
-            if (semi > 0 && semi - (int)i <= 12) {
-                String entity = html.substring(i + 1, semi);
-                char decoded = decodeEntity(entity);
-                if (decoded != ' ' || !lastWasSpace) {
-                    appendPageChar(decoded, activeLink);
-                }
-                lastWasSpace = (decoded == ' ');
-                i = semi + 1;
-                continue;
-            }
+            inEntity = true;
+            entityBuffer = "";
+            return;
         }
 
-        if (c == ' ' || c == '\n' || c == '\r' || c == '\t') {
+        feedTextByte(c);
+    }
+
+    void feedPlain(char c) {
+        if (pageTruncated) return;
+        feedTextByte(c);
+    }
+
+    void finish() {
+        if (inEntity) {
+            emitCodePoint('&');
+            for (size_t i = 0; i < entityBuffer.length(); ++i) {
+                emitCodePoint((uint8_t)entityBuffer[i]);
+            }
+            inEntity = false;
+            entityBuffer = "";
+        }
+        if (utf8Need > 0) {
+            emitCodePoint('?');
+            utf8Need = 0;
+            utf8CodePoint = 0;
+        }
+    }
+
+private:
+    String baseUrl;
+    String tagBuffer;
+    String entityBuffer;
+    String skipElement;
+    bool inTag = false;
+    bool inComment = false;
+    bool inEntity = false;
+    bool tagOverflow = false;
+    bool skipHead = false;
+    bool lastWasSpace = false;
+    char quoteChar = 0;
+    int commentDashes = 0;
+    int activeLink = -1;
+    uint32_t utf8CodePoint = 0;
+    int utf8Need = 0;
+
+    static bool isEntityChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '#' || c == 'x' || c == 'X';
+    }
+
+    static uint32_t decodeEntity(const String &entity) {
+        String e = entity;
+        e.toLowerCase();
+        if (e == "amp") return '&';
+        if (e == "lt") return '<';
+        if (e == "gt") return '>';
+        if (e == "quot") return '"';
+        if (e == "apos" || e == "#39") return '\'';
+        if (e == "nbsp" || e == "ensp" || e == "emsp") return ' ';
+        if (e == "copy") return '*';
+        if (e == "reg") return '(R)';
+        if (e == "ndash" || e == "mdash") return '-';
+        if (e == "hellip") return '.';
+        if (e == "laquo" || e == "raquo") return '"';
+
+        if (e.startsWith("#")) {
+            if (e.length() > 2 && e[1] == 'x') {
+                return (uint32_t)strtoul(e.substring(2).c_str(), nullptr, 16);
+            }
+            return (uint32_t)strtoul(e.substring(1).c_str(), nullptr, 10);
+        }
+        return '?';
+    }
+
+    void emitCodePoint(uint32_t cp) {
+        if (cp == '\r') return;
+        if (cp == '\n') {
+            appendPageNewline();
+            lastWasSpace = true;
+            return;
+        }
+        if (cp == '\t' || cp == ' ' || cp == 0x00A0) {
             if (!lastWasSpace && !pageLines.empty() &&
                 pageLines.back().text.length() > 0) {
                 appendPageChar(' ', activeLink);
             }
             lastWasSpace = true;
-        } else {
-            appendPageChar(c, activeLink);
-            lastWasSpace = false;
+            return;
         }
-        ++i;
+        if (cp < 32) return;
+
+        if (cp <= 126) {
+            appendPageChar((char)cp, activeLink);
+            lastWasSpace = false;
+            return;
+        }
+
+        // Transliterate Cyrillic to readable ASCII because the default
+        // Cardputer bitmap font does not cover the full Unicode range.
+        static const char *upperRu[32] = {
+            "A","B","V","G","D","E","Yo","Zh","Z","I","Y","K","L","M","N","O",
+            "P","R","S","T","U","F","Kh","Ts","Ch","Sh","Shch","'","Y","'","E","Yu","Ya"
+        };
+        static const char *lowerRu[32] = {
+            "a","b","v","g","d","e","yo","zh","z","i","y","k","l","m","n","o",
+            "p","r","s","t","u","f","kh","ts","ch","sh","shch","'","y","'","e","yu","ya"
+        };
+
+        if (cp == 0x0401) appendPageText("Yo", activeLink);
+        else if (cp == 0x0451) appendPageText("yo", activeLink);
+        else if (cp >= 0x0410 && cp <= 0x042F) {
+            appendPageText(upperRu[cp - 0x0410], activeLink);
+        } else if (cp >= 0x0430 && cp <= 0x044F) {
+            appendPageText(lowerRu[cp - 0x0430], activeLink);
+        } else {
+            appendPageChar('?', activeLink);
+        }
+        lastWasSpace = false;
     }
 
-    while (!pageLines.empty() && pageLines.back().text.length() == 0 &&
-           pageLines.size() > 1) {
-        pageLines.pop_back();
+    void feedTextByte(char value) {
+        uint8_t c = (uint8_t)value;
+
+        if (utf8Need == 0) {
+            if (c < 0x80) {
+                emitCodePoint(c);
+            } else if ((c & 0xE0) == 0xC0) {
+                utf8CodePoint = c & 0x1F;
+                utf8Need = 1;
+            } else if ((c & 0xF0) == 0xE0) {
+                utf8CodePoint = c & 0x0F;
+                utf8Need = 2;
+            } else if ((c & 0xF8) == 0xF0) {
+                utf8CodePoint = c & 0x07;
+                utf8Need = 3;
+            } else {
+                emitCodePoint('?');
+            }
+            return;
+        }
+
+        if ((c & 0xC0) != 0x80) {
+            utf8Need = 0;
+            utf8CodePoint = 0;
+            emitCodePoint('?');
+            feedTextByte(value);
+            return;
+        }
+
+        utf8CodePoint = (utf8CodePoint << 6) | (c & 0x3F);
+        --utf8Need;
+        if (utf8Need == 0) {
+            emitCodePoint(utf8CodePoint);
+            utf8CodePoint = 0;
+        }
     }
-    if (pageLines.empty()) addPageLine();
-    scrollOffset = 0;
-    selectedLink = pageLinks.empty() ? -1 : 0;
-}
+
+    void processTag(String tag) {
+        tag.trim();
+        if (tag.length() == 0) return;
+
+        String lower = tag;
+        lower.toLowerCase();
+        bool closing = lower.startsWith("/");
+        if (closing) {
+            tag.remove(0, 1);
+            lower.remove(0, 1);
+        }
+
+        int nameEnd = 0;
+        while (nameEnd < (int)lower.length() &&
+               lower[nameEnd] != ' ' && lower[nameEnd] != '/' &&
+               lower[nameEnd] != '\t' && lower[nameEnd] != '\r' &&
+               lower[nameEnd] != '\n') {
+            ++nameEnd;
+        }
+        if (nameEnd == 0) return;
+
+        String name = lower.substring(0, nameEnd);
+
+        if (skipElement.length() > 0) {
+            if (closing && name == skipElement) skipElement = "";
+            return;
+        }
+
+        if (name == "head") {
+            skipHead = !closing;
+            return;
+        }
+        if (skipHead) return;
+
+        if (name == "script" || name == "style" || name == "noscript" ||
+            name == "svg" || name == "iframe" || name == "template" ||
+            name == "canvas") {
+            if (!closing) skipElement = name;
+            return;
+        }
+
+        if (name == "a") {
+            if (closing) {
+                activeLink = -1;
+            } else if ((int)pageLinks.size() < MAX_PAGE_LINKS) {
+                String href = extractAttribute(tag, "href");
+                if (href.length() > 220) href = href.substring(0, 220);
+                href = resolveHref(baseUrl, href);
+                if (href.length() > 0) {
+                    PageLink link;
+                    link.url = href;
+                    link.line = pageLines.empty() ? 0 : (int)pageLines.size() - 1;
+                    link.column = pageLines.empty() ? 0 : pageLines.back().text.length();
+                    pageLinks.push_back(link);
+                    activeLink = (int)pageLinks.size() - 1;
+                }
+            }
+        }
+
+        if (!closing && name == "img") {
+            String alt = extractAttribute(tag, "alt");
+            if (alt.length() > 0) {
+                appendPageText("[" + alt + "]", activeLink);
+            } else {
+                appendPageText("[image]", activeLink);
+            }
+        }
+
+        if (isBlockTag(name)) {
+            if (name == "li" && !closing) {
+                appendPageNewline();
+                appendPageText("* ", activeLink);
+            } else {
+                appendPageNewline();
+            }
+            lastWasSpace = true;
+        }
+
+        if (!closing && name == "hr") {
+            appendPageText("----------------", activeLink);
+            appendPageNewline();
+        }
+    }
+};
 
 static void addHistory(const String &url) {
     if (historyIndex >= 0 && historyIndex < historyCount - 1) {
@@ -433,8 +657,7 @@ static bool loadUrl(String url, bool remember = true) {
 
     statusMessage = "Loading...";
     clearPage();
-    appendPlainLine("Connecting to");
-    appendPlainLine(url);
+    appendPlainLine("Downloading page...");
     drawBrowser();
 
     HTTPClient http;
@@ -442,15 +665,19 @@ static bool loadUrl(String url, bool remember = true) {
     WiFiClientSecure secureClient;
 
     http.setConnectTimeout(12000);
-    http.setTimeout(15000);
+    http.setTimeout(9000);
+    http.setReuse(false);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-    http.setRedirectLimit(5);
-    http.setUserAgent("CardWeb/0.2 mini-browser");
+    http.setRedirectLimit(6);
 
+    const char *headerKeys[] = {"Content-Type"};
+    http.collectHeaders(headerKeys, 1);
+    http.setUserAgent("Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 CardWeb/0.3");
+    
     bool started = false;
     if (lowerCopy(url).startsWith("https://")) {
-        // TLS encryption is enabled, but certificates are not validated yet.
-        // Do not enter passwords or other sensitive information in this build.
+        // TLS encryption is enabled, but server certificates are not validated
+        // yet. Do not enter passwords or other sensitive information.
         secureClient.setInsecure();
         started = http.begin(secureClient, url);
     } else {
@@ -458,74 +685,100 @@ static bool loadUrl(String url, bool remember = true) {
     }
 
     if (!started) {
+        http.end();
         showErrorPage("Could not start HTTP client.");
         drawBrowser();
         return false;
     }
 
+    http.addHeader("Accept", "text/html,application/xhtml+xml,application/xml,text/plain;q=0.9,*/*;q=0.5");
     http.addHeader("Accept-Encoding", "identity");
+    http.addHeader("Connection", "close");
+
     int code = http.GET();
     if (code < 200 || code >= 400) {
         http.end();
-        showErrorPage("HTTP status: " + String(code));
+        String why = "HTTP status: " + String(code);
+        if (code == 403 || code == 429 || code == 503) {
+            why += " (site may require scripts, cookies, or anti-bot check)";
+        }
+        showErrorPage(why);
         drawBrowser();
         return false;
     }
 
-    String body;
-    body.reserve(MAX_RESPONSE_BYTES + 32);
-    WiFiClient *stream = http.getStreamPtr();
-    bool truncated = false;
-    unsigned long lastDataAt = millis();
+    String contentType = lowerCopy(http.header("Content-Type"));
+    bool htmlMode = contentType.length() == 0 ||
+                    contentType.indexOf("html") >= 0 ||
+                    contentType.indexOf("xml") >= 0 ||
+                    contentType.indexOf("rss") >= 0;
 
-    while ((http.connected() || stream->available()) &&
-           millis() - lastDataAt < 4000) {
+    StreamHtmlParser parser(url);
+    WiFiClient *stream = http.getStreamPtr();
+    int contentLength = http.getSize();
+    size_t downloaded = 0;
+    unsigned long startedAt = millis();
+    unsigned long lastDataAt = startedAt;
+    bool transferCutoff = false;
+
+    // Process the response a byte at a time. The raw page is never copied
+    // into a large String; only a bounded set of rendered text lines is kept.
+    while (downloaded < MAX_DOWNLOAD_BYTES &&
+           millis() - startedAt < 35000UL) {
         while (stream->available()) {
             int value = stream->read();
             if (value < 0) break;
+
+            ++downloaded;
             lastDataAt = millis();
-            if (body.length() < MAX_RESPONSE_BYTES) {
-                body += (char)value;
-            } else {
-                truncated = true;
+
+            if (htmlMode) parser.feedHtml((char)value);
+            else parser.feedPlain((char)value);
+
+            if (downloaded >= MAX_DOWNLOAD_BYTES) {
+                transferCutoff = true;
                 break;
             }
         }
-        if (truncated) break;
+
+        if (contentLength >= 0 && downloaded >= (size_t)contentLength) break;
+        if (!http.connected() && !stream->available()) break;
+        if (millis() - lastDataAt > 3000UL) break;
+
+        M5Cardputer.update();
         delay(1);
     }
 
+    if (contentLength > 0 && downloaded < (size_t)contentLength) {
+        transferCutoff = true;
+    }
+
+    parser.finish();
     http.end();
 
-    if (body.length() == 0) {
-        showErrorPage("The server returned an empty page.");
+    if (pageLines.empty() ||
+        (pageLines.size() == 1 && pageLines[0].text.length() == 0)) {
+        showErrorPage("The page contained no readable text.");
         drawBrowser();
         return false;
     }
 
-    String prefix = lowerCopy(body.substring(0, 300));
-    bool looksLikeHtml = prefix.indexOf("<html") >= 0 ||
-                         prefix.indexOf("<!doctype") >= 0 ||
-                         prefix.indexOf("<body") >= 0 ||
-                         body.indexOf("</") >= 0;
-
-    if (looksLikeHtml) {
-        parseHtml(body, url);
-    } else {
-        clearPage();
-        appendPageText(body);
-    }
-
-    if (pageLines.empty()) addPageLine();
-    if (truncated || pageTruncated) {
+    if (transferCutoff || pageTruncated) {
+        if (pageLines.size() >= (size_t)MAX_PAGE_LINES) {
+            pageLines.pop_back();
+        }
+        pageTruncated = false;
         appendPageNewline();
-        appendPlainLine("[Page shortened to fit device memory]");
+        appendPlainLine("[Page shortened: device limit]");
     }
 
     currentUrl = url;
     if (remember) addHistory(url);
     statusMessage = "Loaded";
     scrollOffset = 0;
+    pointerCol = 0;
+    pointerRow = 0;
+    selectedLink = pageLinks.empty() ? -1 : 0;
     drawBrowser();
     return true;
 }
@@ -565,16 +818,27 @@ static void drawPageLine(int lineIndex, int y) {
     }
 }
 
-static int linkUnderMouse() {
-    int row = ((int)mouseY - CONTENT_Y) / LINE_HEIGHT;
-    int column = ((int)mouseX - 5) / 6;
-    if (row < 0 || row >= VISIBLE_LINES || column < 0 ||
-        column >= PAGE_WIDTH_CHARS) return -1;
+static int linkUnderPointer() {
+    int lineIndex = scrollOffset + pointerRow;
+    if (lineIndex < 0 || lineIndex >= (int)pageLines.size() ||
+        pointerCol < 0 || pointerCol >= PAGE_WIDTH_CHARS) return -1;
 
-    int lineIndex = scrollOffset + row;
-    if (lineIndex < 0 || lineIndex >= (int)pageLines.size()) return -1;
-    uint8_t id = pageLines[lineIndex].linkAt[column];
+    uint8_t id = pageLines[lineIndex].linkAt[pointerCol];
     return id == NO_LINK ? -1 : (int)id;
+}
+
+static void drawContentRow(int row) {
+    if (row < 0 || row >= VISIBLE_LINES) return;
+
+    int y = CONTENT_Y + row * LINE_HEIGHT;
+    M5Cardputer.Display.fillRect(0, y - 1, M5Cardputer.Display.width(),
+                                 LINE_HEIGHT, TFT_BLACK);
+    drawPageLine(scrollOffset + row, y);
+
+    if (row == pointerRow) {
+        int x = 5 + pointerCol * 6;
+        M5Cardputer.Display.drawRect(x, y - 2, 7, 10, TFT_YELLOW);
+    }
 }
 
 static void drawBrowser() {
@@ -606,19 +870,12 @@ static void drawBrowser() {
     scrollOffset = constrain(scrollOffset, 0, maxScroll);
 
     for (int row = 0; row < VISIBLE_LINES; ++row) {
-        drawPageLine(scrollOffset + row, CONTENT_Y + row * LINE_HEIGHT);
-    }
-
-    if (mouseEnabled) {
-        display.fillTriangle((int)mouseX, (int)mouseY,
-                             (int)mouseX + 7, (int)mouseY + 9,
-                             (int)mouseX + 1, (int)mouseY + 7,
-                             TFT_YELLOW);
+        drawContentRow(row);
     }
 
     display.drawFastHLine(4, h - 17, w - 8, 0x4208);
     display.setTextColor(TFT_CYAN, TFT_BLACK);
-    display.drawString("F1 URL F2 WIFI F3 MOUSE TAB LINK", 5, h - 12);
+    display.drawString("ARROWS MOVE  ENTER OPEN  TAB LINK", 5, h - 12);
 }
 
 static void drawInputScreen() {
@@ -691,48 +948,6 @@ static void drawCurrentScreen() {
     if (screenMode == SCREEN_BROWSER) drawBrowser();
     else if (screenMode == SCREEN_CONNECTING) drawConnecting();
     else drawInputScreen();
-}
-
-static void calibrateMouse() {
-    M5.Imu.update();
-    m5::imu_data_t data = M5.Imu.getImuData();
-    imuBaseX = data.accel.x;
-    imuBaseY = data.accel.y;
-    mouseX = 120.0f;
-    mouseY = 75.0f;
-    firstImuSample = false;
-    statusMessage = "Mouse centered";
-    drawCurrentScreen();
-}
-
-static void updateMouse() {
-    if (!mouseEnabled || screenMode != SCREEN_BROWSER) return;
-    if (millis() - lastMouseUpdate < 35) return;
-    lastMouseUpdate = millis();
-
-    M5.Imu.update();
-    m5::imu_data_t data = M5.Imu.getImuData();
-
-    if (firstImuSample) {
-        imuBaseX = data.accel.x;
-        imuBaseY = data.accel.y;
-        firstImuSample = false;
-        return;
-    }
-
-    float targetX = 120.0f + (data.accel.y - imuBaseY) * 85.0f;
-    float targetY = 75.0f + (data.accel.x - imuBaseX) * 85.0f;
-    targetX = constrain(targetX, 2.0f, 237.0f);
-    targetY = constrain(targetY, (float)CONTENT_Y, 112.0f);
-
-    if (fabsf(targetX - mouseX) > 1.5f || fabsf(targetY - mouseY) > 1.5f) {
-        mouseX = targetX;
-        mouseY = targetY;
-        if (millis() - lastScreenDraw > 55) {
-            drawBrowser();
-            lastScreenDraw = millis();
-        }
-    }
 }
 
 static bool otaAuthorized() {
@@ -836,19 +1051,28 @@ static void buildHomePage() {
     appendPlainLine("Welcome to CardWeb " + String(APP_VERSION));
     appendPlainLine("Wi-Fi: connected");
     appendPlainLine("IP: " + WiFi.localIP().toString());
-    appendPlainLine("Basic HTML text and links");
     appendPlainLine("");
     appendPlainLine("Fn+1  enter website address");
     appendPlainLine("Fn+2  Wi-Fi settings");
-    appendPlainLine("Fn+3  toggle virtual mouse");
-    appendPlainLine("Fn+4  center virtual mouse");
-    appendPlainLine("Tab   next link");
-    appendPlainLine("Space click link under pointer");
+    appendPlainLine("Arrow keys move cursor");
+    appendPlainLine("Enter opens link at cursor");
+    appendPlainLine("Tab selects next link");
+    appendPlainLine("Fn+5 / Fn+6 back / forward");
     appendPlainLine("");
-    appendPlainLine("Firmware updates over Wi-Fi:");
+    appendPlainLine("Try Wikipedia:");
+    appendPlainLine("en.m.wikipedia.org");
+    appendPlainLine("ru.m.wikipedia.org");
+    appendPlainLine("");
+    appendPlainLine("Try Reddit:");
+    appendPlainLine("old.reddit.com/r/...");
+    appendPlainLine("or subreddit .rss feeds");
+    appendPlainLine("");
+    appendPlainLine("OTA update address:");
     appendPlainLine("http://" + WiFi.localIP().toString() + "/update");
     appendPlainLine("Login cardweb / PIN at top");
     scrollOffset = 0;
+    pointerCol = 0;
+    pointerRow = 0;
     currentUrl = "";
     statusMessage = "Ready";
 }
@@ -910,9 +1134,36 @@ static void selectNextLink() {
         scrollOffset = link.line - VISIBLE_LINES + 1;
     }
 
-    mouseX = constrain(5.0f + link.column * 6.0f + 2.0f, 2.0f, 237.0f);
-    mouseY = CONTENT_Y + (link.line - scrollOffset) * LINE_HEIGHT + 3;
+    pointerCol = constrain(link.column, 0, PAGE_WIDTH_CHARS - 1);
+    pointerRow = constrain(link.line - scrollOffset, 0, VISIBLE_LINES - 1);
     drawBrowser();
+}
+
+static void movePointer(int dx, int dy) {
+    int oldRow = pointerRow;
+    int oldScroll = scrollOffset;
+
+    pointerCol = constrain(pointerCol + dx, 0, PAGE_WIDTH_CHARS - 1);
+
+    if (dy < 0) {
+        if (pointerRow > 0) --pointerRow;
+        else if (scrollOffset > 0) --scrollOffset;
+    } else if (dy > 0) {
+        if (pointerRow < VISIBLE_LINES - 1) {
+            ++pointerRow;
+        } else if (scrollOffset + VISIBLE_LINES < (int)pageLines.size()) {
+            ++scrollOffset;
+        }
+    }
+
+    selectedLink = linkUnderPointer();
+
+    if (oldScroll != scrollOffset) {
+        drawBrowser();
+    } else {
+        drawContentRow(oldRow);
+        if (pointerRow != oldRow) drawContentRow(pointerRow);
+    }
 }
 
 static void handleAddressKeys(const Keyboard_Class::KeysState &keys) {
@@ -985,46 +1236,42 @@ static void handleBrowserKeys(const Keyboard_Class::KeysState &keys) {
         enterWifiSettings();
         return;
     }
-    if (keys.f3) {
-        mouseEnabled = !mouseEnabled;
-        if (mouseEnabled) calibrateMouse();
-        else drawBrowser();
+    if (keys.f5) {
+        navigateBack();
         return;
     }
-    if (keys.f4) {
-        calibrateMouse();
+    if (keys.f6) {
+        navigateForward();
         return;
     }
     if (keys.tab) {
         selectNextLink();
         return;
     }
+
+    // On the Cardputer, Fn + ; , . / are the four arrow keys.
+    // Redraw only the affected text row(s), not the complete LCD.
     if (keys.left) {
-        navigateBack();
+        movePointer(-1, 0);
         return;
     }
     if (keys.right) {
-        navigateForward();
+        movePointer(1, 0);
         return;
     }
     if (keys.up) {
-        scrollOffset = max(0, scrollOffset - 3);
-        drawBrowser();
+        movePointer(0, -1);
         return;
     }
     if (keys.down) {
-        scrollOffset = min(max(0, (int)pageLines.size() - VISIBLE_LINES),
-                           scrollOffset + 3);
-        drawBrowser();
+        movePointer(0, 1);
         return;
     }
-    if (keys.enter && selectedLink >= 0) {
-        navigateToLink(selectedLink);
-        return;
-    }
-    if (keys.space) {
-        int hovered = linkUnderMouse();
-        if (hovered >= 0) navigateToLink(hovered);
+
+    if (keys.enter || keys.space) {
+        int target = linkUnderPointer();
+        if (target < 0) target = selectedLink;
+        if (target >= 0) navigateToLink(target);
         return;
     }
     if (keys.esc) {
@@ -1065,12 +1312,6 @@ void setup() {
 
     clearPage();
 
-    M5.Imu.update();
-    m5::imu_data_t initialImu = M5.Imu.getImuData();
-    imuBaseX = initialImu.accel.x;
-    imuBaseY = initialImu.accel.y;
-    firstImuSample = false;
-
     if (savedSsid.length() > 0) {
         wifiSsidInput = savedSsid;
         wifiPasswordInput = savedPassword;
@@ -1101,7 +1342,6 @@ void loop() {
         }
     }
 
-    if (screenMode == SCREEN_BROWSER) updateMouse();
     handleKeyboard();
 
     delay(5);
