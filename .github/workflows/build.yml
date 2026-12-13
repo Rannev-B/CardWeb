@@ -41,10 +41,10 @@ jobs:
           test -f "$FIRMWARE"
           test -n "$BOOT_APP0"
 
-          esptool --chip esp32s3 merge-bin \
+          python -m esptool --chip esp32s3 merge_bin \
             -o CardWeb-merged.bin \
-            --flash-mode dio \
-            --flash-size 8MB \
+            --flash_mode dio \
+            --flash_size 8MB \
             0x0 "$BOOTLOADER" \
             0x8000 "$PARTITIONS" \
             0xe000 "$BOOT_APP0" \
