@@ -729,10 +729,10 @@ static bool loadUrl(String url, bool remember = true) {
     }
 
     String contentType = lowerCopy(http.header("Content-Type"));
-    bool htmlMode = contentType.length() == 0 ||
-                    contentType.indexOf("html") >= 0 ||
+    bool htmlMode = contentType.indexOf("html") >= 0 ||
                     contentType.indexOf("xml") >= 0 ||
-                    contentType.indexOf("rss") >= 0;
+                    contentType.indexOf("rss") >= 0 ||
+                    contentType.length() == 0;
 
     StreamHtmlParser parser(url);
     WiFiClient *stream = http.getStreamPtr();
@@ -742,8 +742,14 @@ static bool loadUrl(String url, bool remember = true) {
     unsigned long lastDataAt = startedAt;
     bool transferCutoff = false;
 
-    // Process the response a byte at a time. The raw page is never copied
-    // into a large String; only a bounded set of rendered text lines is kept.
+    // Some lightweight endpoints incorrectly label HTML as text/plain or
+    // application/octet-stream. Inspect a short prefix before choosing mode.
+    // The prefix is tiny and is immediately passed to the streaming parser.
+    char sniff[96];
+    size_t sniffLength = 0;
+    bool modeDecided = htmlMode || contentType.indexOf("plain") >= 0;
+    bool decidedHtml = htmlMode;
+
     while (downloaded < MAX_DOWNLOAD_BYTES &&
            millis() - startedAt < 50000UL) {
         while (stream->available()) {
@@ -752,9 +758,33 @@ static bool loadUrl(String url, bool remember = true) {
 
             ++downloaded;
             lastDataAt = millis();
+            char ch = (char)value;
 
-            if (htmlMode) parser.feedHtml((char)value);
-            else parser.feedPlain((char)value);
+            if (!modeDecided) {
+                if (sniffLength < sizeof(sniff)) sniff[sniffLength++] = ch;
+                if (ch == '<' || sniffLength >= sizeof(sniff) ||
+                    ch == '\\n' || ch == '\\r') {
+                    size_t p = 0;
+                    while (p < sniffLength &&
+                           (sniff[p] == ' ' || sniff[p] == '\\t' ||
+                            sniff[p] == '\\r' || sniff[p] == '\\n' ||
+                            (uint8_t)sniff[p] == 0xEF ||
+                            (uint8_t)sniff[p] == 0xBB ||
+                            (uint8_t)sniff[p] == 0xBF)) ++p;
+
+                    decidedHtml = p < sniffLength && sniff[p] == '<';
+                    modeDecided = true;
+
+                    for (size_t n = 0; n < sniffLength; ++n) {
+                        if (decidedHtml) parser.feedHtml(sniff[n]);
+                        else parser.feedPlain(sniff[n]);
+                    }
+                    sniffLength = 0;
+                }
+            } else {
+                if (decidedHtml) parser.feedHtml(ch);
+                else parser.feedPlain(ch);
+            }
 
             if (downloaded >= MAX_DOWNLOAD_BYTES) {
                 transferCutoff = true;
@@ -768,6 +798,18 @@ static bool loadUrl(String url, bool remember = true) {
 
         M5Cardputer.update();
         delay(1);
+    }
+
+    // If the server sent only a short response, flush the sniff buffer now.
+    if (!modeDecided) {
+        size_t p = 0;
+        while (p < sniffLength && (sniff[p] == ' ' || sniff[p] == '\\t' ||
+               sniff[p] == '\\r' || sniff[p] == '\\n')) ++p;
+        decidedHtml = p < sniffLength && sniff[p] == '<';
+        for (size_t n = 0; n < sniffLength; ++n) {
+            if (decidedHtml) parser.feedHtml(sniff[n]);
+            else parser.feedPlain(sniff[n]);
+        }
     }
 
     if (contentLength > 0 && downloaded < (size_t)contentLength) {
@@ -852,8 +894,8 @@ static void drawContentRow(int row) {
     if (row < 0 || row >= VISIBLE_LINES) return;
 
     int y = CONTENT_Y + row * LINE_HEIGHT;
-    M5Cardputer.Display.fillRect(0, y - 1, M5Cardputer.Display.width(),
-                                 LINE_HEIGHT, TFT_BLACK);
+    M5Cardputer.Display.fillRect(0, y - 3, M5Cardputer.Display.width(),
+                                 LINE_HEIGHT + 5, TFT_BLACK);
     drawPageLine(scrollOffset + row, y);
 
     if (row == pointerRow) {
@@ -896,7 +938,7 @@ static void drawBrowser() {
 
     display.drawFastHLine(4, h - 17, w - 8, 0x4208);
     display.setTextColor(TFT_CYAN, TFT_BLACK);
-    display.drawString("ARROWS MOVE  ENTER OPEN  TAB LINK", 5, h - 12);
+    display.drawString("; , . / MOVE  ENTER OPEN  TAB LINK", 5, h - 12);
 }
 
 static void drawInputScreen() {
@@ -1075,7 +1117,7 @@ static void buildHomePage() {
     appendPlainLine("");
     appendPlainLine("Fn+1  enter website address");
     appendPlainLine("Fn+2  Wi-Fi settings");
-    appendPlainLine("Arrow keys move cursor");
+    appendPlainLine("; , . / move cursor without Fn");
     appendPlainLine("Enter opens link at cursor");
     appendPlainLine("Tab selects next link");
     appendPlainLine("Fn+5 / Fn+6 back / forward");
@@ -1272,6 +1314,22 @@ static void handleBrowserKeys(const Keyboard_Class::KeysState &keys) {
 
     // On the Cardputer, Fn + ; , . / are the four arrow keys.
     // Redraw only the affected text row(s), not the complete LCD.
+    // Use the physical ; , . / keys as arrows without holding Fn.
+    // The same directions also work through the keyboard driver's Fn layer.
+    bool moved = false;
+    for (char key : keys.word) {
+        if (key == ';' || key == 'w' || key == 'W') {
+            movePointer(0, -1); moved = true;
+        } else if (key == ',' || key == 'a' || key == 'A') {
+            movePointer(-1, 0); moved = true;
+        } else if (key == '.' || key == 's' || key == 'S') {
+            movePointer(0, 1); moved = true;
+        } else if (key == '/' || key == 'd' || key == 'D') {
+            movePointer(1, 0); moved = true;
+        }
+    }
+    if (moved) return;
+
     if (keys.left) {
         movePointer(-1, 0);
         return;
