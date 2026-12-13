@@ -1,4 +1,4 @@
-# CardWeb 0.3.0
+# CardWeb 0.3.1
 
 A lightweight streaming text browser for M5Stack Cardputer-Adv.
 
@@ -54,7 +54,7 @@ After Wi-Fi connects, the home page shows the device's local IP address and the 
 4. Choose firmware.bin from the CardWeb-firmware GitHub Actions artifact and upload it.
 5. Keep the device powered and connected until it restarts.
 
-Use firmware.bin for OTA updates. Use CardWeb-merged.bin at offset 0x0 for first installation or full recovery. CardWeb 0.3.0 uses the custom dual-slot partition table, so the first installation of this version must be done through USB.
+Use firmware.bin for OTA updates. Use CardWeb-merged.bin at offset 0x0 for first installation or full recovery. CardWeb 0.3.1 uses the custom dual-slot partition table, so the first installation of this version must be done through USB.
 
 ## Build
 
