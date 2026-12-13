@@ -26,23 +26,21 @@ This is not a full desktop browser. JavaScript, CSS layout, forms, video and act
 | Tab | Select next link |
 | Enter | Open selected link |
 | Space | Click link under pointer |
-| Fn + , | Scroll up |
+| Fn + ; | Scroll up |
 | Fn + . | Scroll down |
-| Fn + ; | Scroll up? See note below |
-| Fn + / | Move forward in history |
-| Fn + ` | Go back |
-
-Arrow keys are available through the Fn layer: Fn + ; is Up, Fn + . is Down, Fn + , is Left, Fn + / is Right. In CardWeb, Left/Right navigate history and Up/Down scroll the page.
+| Fn + , | Back |
+| Fn + / | Forward |
+| Fn + ` | Back |
 
 On Wi-Fi setup, enter the SSID, press Tab, enter the password, then press Enter. Use a 2.4 GHz Wi-Fi network.
 
 ## Firmware updates over Wi-Fi
 
-After Wi-Fi connects, the home page shows the device's local IP address and the top bar shows a temporary six-digit update PIN.
+After Wi-Fi connects, the home page shows the device's local IP address and the top bar shows a temporary eight-digit update PIN.
 
 1. Connect your computer/phone to the same local Wi-Fi network.
 2. Open `http://DEVICE_IP/update` in a browser.
-3. At the login prompt, username is `cardweb`; password is the six-digit PIN on the Cardputer.
+3. At the login prompt, username is `cardweb`; password is the eight-digit PIN on the Cardputer.
 4. Choose `firmware.bin` from the `CardWeb-firmware` Actions artifact and upload it.
 5. Keep the device powered and connected until it restarts.
 
@@ -56,6 +54,6 @@ Each push triggers GitHub Actions. Open Actions and download the `CardWeb-firmwa
 
 HTTPS traffic is encrypted but server certificates are not yet validated in this prototype. Do not enter passwords, payment information or other sensitive data into websites through CardWeb. Use ordinary browsing experiments on trusted networks only.
 
-The updater is intended for a private local network. The six-digit PIN changes after each reboot. Do not expose the device's update server to the public internet.
+The updater is intended for a private local network. The eight-digit PIN changes after each reboot. Do not expose the device's update server to the public internet.
 
 Hardware reference: https://docs.m5stack.com/en/core/Cardputer-Adv
