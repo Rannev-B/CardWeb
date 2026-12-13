@@ -14,8 +14,8 @@ static const char *APP_VERSION = "0.3.0";
 static const uint8_t NO_LINK = 255;
 static const int PAGE_WIDTH_CHARS = 38;
 static const int MAX_PAGE_LINES = 400;
-static const int MAX_PAGE_LINKS = 48;
-static const size_t MAX_DOWNLOAD_BYTES = 384 * 1024;
+static const int MAX_PAGE_LINKS = 96;
+static const size_t MAX_DOWNLOAD_BYTES = 1024 * 1024;
 static const int CONTENT_Y = 38;
 static const int LINE_HEIGHT = 10;
 static const int VISIBLE_LINES = 7;
@@ -169,7 +169,7 @@ static String normalizedUrl(String value) {
     if (hostEnd < 0) hostEnd = value.length();
     String host = lower.substring(hostStart, hostEnd);
 
-    if (host.endsWith(".wikipedia.org") && !host.startsWith("m.")) {
+    if (host.endsWith(".wikipedia.org") && !host.endsWith(".m.wikipedia.org") && host != "m.wikipedia.org") {
         String language = host.substring(0, host.length() - String(".wikipedia.org").length());
         value = value.substring(0, hostStart) + language + ".m.wikipedia.org" +
                 value.substring(hostEnd);
@@ -437,7 +437,7 @@ private:
         if (e == "apos" || e == "#39") return '\'';
         if (e == "nbsp" || e == "ensp" || e == "emsp") return ' ';
         if (e == "copy") return '*';
-        if (e == "reg") return '(R)';
+        if (e == "reg") return 'R';
         if (e == "ndash" || e == "mdash") return '-';
         if (e == "hellip") return '.';
         if (e == "laquo" || e == "raquo") return '"';
@@ -570,7 +570,8 @@ private:
 
         if (name == "script" || name == "style" || name == "noscript" ||
             name == "svg" || name == "iframe" || name == "template" ||
-            name == "canvas") {
+            name == "canvas" || name == "nav" || name == "header" ||
+            name == "footer" || name == "aside" || name == "form") {
             if (!closing) skipElement = name;
             return;
         }
@@ -724,7 +725,7 @@ static bool loadUrl(String url, bool remember = true) {
     // Process the response a byte at a time. The raw page is never copied
     // into a large String; only a bounded set of rendered text lines is kept.
     while (downloaded < MAX_DOWNLOAD_BYTES &&
-           millis() - startedAt < 35000UL) {
+           millis() - startedAt < 50000UL) {
         while (stream->available()) {
             int value = stream->read();
             if (value < 0) break;
