@@ -10,7 +10,7 @@
 #include <cstring>
 #include <cstdlib>
 
-static const char *APP_VERSION = "0.3.0";
+static const char *APP_VERSION = "0.3.1";
 static const uint8_t NO_LINK = 255;
 static const int PAGE_WIDTH_CHARS = 38;
 static const int MAX_PAGE_LINES = 400;
