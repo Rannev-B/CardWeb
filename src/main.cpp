@@ -747,7 +747,7 @@ static bool loadUrl(String url, bool remember = true) {
     // The prefix is tiny and is immediately passed to the streaming parser.
     char sniff[96];
     size_t sniffLength = 0;
-    bool modeDecided = htmlMode || contentType.indexOf("plain") >= 0;
+    bool modeDecided = htmlMode;
     bool decidedHtml = htmlMode;
 
     while (downloaded < MAX_DOWNLOAD_BYTES &&
@@ -1318,13 +1318,13 @@ static void handleBrowserKeys(const Keyboard_Class::KeysState &keys) {
     // The same directions also work through the keyboard driver's Fn layer.
     bool moved = false;
     for (char key : keys.word) {
-        if (key == ';' || key == 'w' || key == 'W') {
+        if (key == ';') {
             movePointer(0, -1); moved = true;
-        } else if (key == ',' || key == 'a' || key == 'A') {
+        } else if (key == ',') {
             movePointer(-1, 0); moved = true;
-        } else if (key == '.' || key == 's' || key == 'S') {
+        } else if (key == '.') {
             movePointer(0, 1); moved = true;
-        } else if (key == '/' || key == 'd' || key == 'D') {
+        } else if (key == '/') {
             movePointer(1, 0); moved = true;
         }
     }
