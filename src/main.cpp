@@ -779,7 +779,7 @@ static bool loadUrl(String url, bool remember = true) {
     scrollOffset = 0;
     pointerCol = 0;
     pointerRow = 0;
-    selectedLink = pageLinks.empty() ? -1 : 0;
+    selectedLink = -1;
     drawBrowser();
     return true;
 }
